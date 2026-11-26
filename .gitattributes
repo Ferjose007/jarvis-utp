@@ -1,0 +1,5 @@
+# Finales de línea LF en todo el repo: los scripts .sh y los archivos que van a contenedores Linux
+# fallan con CRLF (Windows). Así da igual la configuración de Git de cada integrante.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
