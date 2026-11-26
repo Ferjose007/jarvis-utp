@@ -1,0 +1,21 @@
+# Secretos: el archivo .env real NUNCA se sube al repositorio
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Datos locales del monolito
+00-monolito/jarvis.db
+00-monolito/uploads/
+
+# PDFs generados por el script de ejemplo (se regeneran con generar_silabo.py)
+scripts/datos_ejemplo/*.pdf
+
+# Sistema operativo / editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
