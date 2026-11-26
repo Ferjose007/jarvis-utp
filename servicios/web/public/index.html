@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis UTP · Asistente académico</title>
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <!-- Barra superior con el estado del sistema (se actualiza cada 5 s desde /api/estado) -->
+  <header class="barra">
+    <div class="marca">
+      <span class="logo">J</span>
+      <div>
+        <h1>Jarvis UTP</h1>
+        <p>Asistente académico</p>
+      </div>
+    </div>
+    <div id="estado" class="estado estado--desconocido" title="Estado del sistema">
+      <span class="punto"></span><span id="estado-texto">Comprobando…</span>
+    </div>
+  </header>
+
+  <main class="contenido">
+    <!-- Columna principal: el chat -->
+    <section class="chat">
+      <div class="chat__opciones">
+        <label>Tu código de estudiante
+          <input id="usuario" placeholder="u20231234" autocomplete="off">
+        </label>
+        <label>Curso
+          <select id="curso">
+            <option value="">Todos los cursos</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="mensajes" class="chat__mensajes" aria-live="polite">
+        <div class="burbuja burbuja--asistente">
+          ¡Hola! Soy <strong>Jarvis UTP</strong>. Pregúntame sobre tus sílabos: fechas de evaluaciones,
+          unidades, bibliografía…
+        </div>
+      </div>
+
+      <form id="form-chat" class="chat__entrada">
+        <input id="pregunta" placeholder="Escribe tu pregunta…" autocomplete="off" required>
+        <button type="submit">Enviar</button>
+      </form>
+    </section>
+
+    <!-- Panel lateral: sílabos y recordatorios -->
+    <aside class="panel">
+      <div class="tarjeta">
+        <h2>📄 Subir sílabo (PDF)</h2>
+        <form id="form-doc">
+          <input id="doc-curso" list="lista-cursos" placeholder="Nombre del curso" required>
+          <datalist id="lista-cursos"></datalist>
+          <input id="doc-archivo" type="file" accept="application/pdf" required>
+          <button type="submit">Subir</button>
+        </form>
+        <p id="doc-estado" class="ayuda"></p>
+        <ul id="documentos" class="lista"></ul>
+      </div>
+
+      <div class="tarjeta">
+        <h2>⏰ Recordatorios</h2>
+        <form id="form-rec">
+          <input id="rec-texto" placeholder="Ej.: Entregar informe final" required>
+          <input id="rec-fecha" type="date" required>
+          <button type="submit">Crear</button>
+        </form>
+        <p id="rec-estado" class="ayuda"></p>
+        <ul id="recordatorios" class="lista"></ul>
+      </div>
+    </aside>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
