@@ -1,0 +1,6 @@
+# Archivos que NO se envían al build de Docker (imagen más pequeña y sin secretos)
+__pycache__
+*.pyc
+.env
+.venv
+tests
