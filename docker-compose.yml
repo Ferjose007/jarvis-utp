@@ -1,0 +1,228 @@
+# =====================================================================
+# Jarvis UTP · Docker Compose
+# Levanta los 7 contenedores del sistema en una sola máquina:
+#   web, api-gateway, servicio-ia, servicio-memoria, worker-recordatorios, postgres, redis
+#
+# Uso:  cp .env.example .env   ->   docker compose up -d --build   ->   http://localhost:8080
+#
+# Este archivo es el "ensayo" de lo que luego haremos en Kubernetes (MD-02) y GCP (MD-03):
+# redes separadas = subredes de la VPC, límites de recursos = "resources" de K8s,
+# healthchecks = liveness/readiness probes, restart = auto-reparación de pods.
+# =====================================================================
+
+# Bloque reutilizable (ancla YAML) con la política de reinicio.
+# restart: unless-stopped -> si un contenedor se cae, Docker lo vuelve a arrancar solo.
+# Es el primer nivel de tolerancia a fallos (en Kubernetes lo hace el controlador de Deployments).
+x-reinicio: &reinicio
+  restart: unless-stopped
+
+services:
+
+  # ------------------------------------------------------------------
+  # web: Nginx con el chat estático. ÚNICO servicio publicado al host.
+  # ------------------------------------------------------------------
+  web:
+    <<: *reinicio
+    build: ./servicios/web                 # construye la imagen desde su Dockerfile
+    image: jarvis-utp/web:1.0              # nombre y etiqueta de la imagen resultante
+    ports:
+      # host:contenedor -> http://localhost:8080. Si el 8080 de tu PC ya está ocupado
+      # (p. ej. por Tomcat/Jenkins), pon WEB_PUERTO=8081 en .env.
+      - "${WEB_PUERTO:-8080}:8080"
+    networks:
+      - red_publica                        # solo necesita hablar con el api-gateway
+    depends_on:
+      api-gateway:
+        condition: service_healthy         # no arranca hasta que el gateway esté sano
+    deploy:
+      resources:
+        limits:                            # tope de recursos (en K8s: resources.limits)
+          cpus: "0.25"
+          memory: 64M
+
+  # ------------------------------------------------------------------
+  # api-gateway: punto único de entrada, caché, cola y circuit breaker.
+  # Está en las DOS redes: recibe tráfico de web (pública) y habla con
+  # los servicios internos (privada). Es el "puente" controlado.
+  # ------------------------------------------------------------------
+  api-gateway:
+    <<: *reinicio
+    build: ./servicios/api-gateway
+    image: jarvis-utp/api-gateway:1.0
+    environment:
+      URL_IA: http://servicio-ia:8001
+      URL_MEMORIA: http://servicio-memoria:8002
+      REDIS_URL: redis://redis:6379/0
+      CB_FALLOS_PARA_ABRIR: ${CB_FALLOS_PARA_ABRIR:-3}
+      CB_SEGUNDOS_ABIERTO: ${CB_SEGUNDOS_ABIERTO:-30}
+      CACHE_TTL_SEGUNDOS: ${CACHE_TTL_SEGUNDOS:-3600}
+    # SOLO DESARROLLO: descomenta para llamar al gateway directamente (http://localhost:8000/docs).
+    # ports:
+    #   - "8000:8000"
+    networks:
+      - red_publica
+      - red_privada
+    depends_on:
+      redis:
+        condition: service_healthy
+      servicio-ia:
+        condition: service_healthy
+      servicio-memoria:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  # ------------------------------------------------------------------
+  # servicio-ia: genera respuestas (Gemini o mock).
+  # ------------------------------------------------------------------
+  servicio-ia:
+    <<: *reinicio
+    build: ./servicios/servicio-ia
+    image: jarvis-utp/servicio-ia:1.0
+    environment:
+      IA_MODO: ${IA_MODO:-mock}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODELO: ${GEMINI_MODELO:-gemini-2.5-flash}
+      MOCK_CPU_MS: ${MOCK_CPU_MS:-150}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-cambia_esto_tambien}
+    networks:
+      - red_privada     # recibe llamadas solo del gateway
+      - red_salida      # EXCEPCIÓN: necesita salir a internet para llamar a la API de Gemini.
+                        # En GCP esto equivale a Cloud NAT: los pods en subred privada pueden
+                        # SALIR a internet, pero nadie de internet puede ENTRAR hacia ellos.
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"   # el que más CPU usa (el modo mock simula carga de cómputo)
+          memory: 256M
+
+  # ------------------------------------------------------------------
+  # servicio-memoria: historial, documentos, búsqueda y recordatorios.
+  # ------------------------------------------------------------------
+  servicio-memoria:
+    <<: *reinicio
+    build: ./servicios/servicio-memoria
+    image: jarvis-utp/servicio-memoria:1.0
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-jarvis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambia_esto}
+      POSTGRES_DB: ${POSTGRES_DB:-jarvis}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      GCS_BUCKET: ${GCS_BUCKET:-}
+    volumes:
+      - archivos:/datos/archivos          # los PDF sobreviven aunque se recree el contenedor
+    networks:
+      - red_privada
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+
+  # ------------------------------------------------------------------
+  # worker-recordatorios: consume la cola de Redis en segundo plano.
+  # ------------------------------------------------------------------
+  worker-recordatorios:
+    <<: *reinicio
+    build: ./servicios/worker-recordatorios
+    image: jarvis-utp/worker-recordatorios:1.0
+    environment:
+      URL_MEMORIA: http://servicio-memoria:8002
+      REDIS_URL: redis://redis:6379/0
+    networks:
+      - red_privada
+    depends_on:
+      redis:
+        condition: service_healthy
+      servicio-memoria:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+  # ------------------------------------------------------------------
+  # postgres: base de datos relacional (en GCP será Cloud SQL).
+  # ------------------------------------------------------------------
+  postgres:
+    <<: *reinicio
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-jarvis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambia_esto}
+      POSTGRES_DB: ${POSTGRES_DB:-jarvis}
+    volumes:
+      - datos_postgres:/var/lib/postgresql/data   # los datos persisten entre reinicios
+    networks:
+      - red_privada                                # NO accesible desde fuera
+    healthcheck:
+      # pg_isready: utilidad oficial que dice si PostgreSQL acepta conexiones.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  # ------------------------------------------------------------------
+  # redis: caché de respuestas + cola de recordatorios (en GCP será Memorystore).
+  # ------------------------------------------------------------------
+  redis:
+    <<: *reinicio
+    image: redis:7-alpine
+    # --appendonly yes: Redis escribe cada operación en disco (AOF). Si se reinicia,
+    # recupera la cola y NO se pierden recordatorios pendientes.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - datos_redis:/data
+    networks:
+      - red_privada
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]    # responde PONG si está sano
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+# =====================================================================
+# Redes: prefiguran las subredes de la VPC en GCP (MD-03).
+# =====================================================================
+networks:
+  # Subred "pública": lo que da la cara al usuario (web y la entrada del gateway).
+  red_publica:
+    driver: bridge
+
+  # Subred "privada": internal: true -> Docker NO le da salida ni entrada desde el exterior.
+  # La base de datos, Redis y los servicios internos quedan inaccesibles desde el host/internet.
+  red_privada:
+    driver: bridge
+    internal: true
+
+  # Red de salida solo para servicio-ia (llamadas a Gemini). Equivale a Cloud NAT en GCP.
+  red_salida:
+    driver: bridge
+
+# =====================================================================
+# Volúmenes nombrados: datos que deben sobrevivir a los contenedores.
+# (En GCP: Cloud SQL, Memorystore y Cloud Storage reemplazan estos volúmenes.)
+# =====================================================================
+volumes:
+  datos_postgres:
+  datos_redis:
+  archivos:
