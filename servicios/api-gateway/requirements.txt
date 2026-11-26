@@ -1,0 +1,7 @@
+fastapi==0.165.0
+uvicorn==0.54.0
+httpx==0.29.0
+redis==8.2.0
+python-multipart==0.0.34
+prometheus-client==0.26.0
+prometheus-fastapi-instrumentator==8.1.0
