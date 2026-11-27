@@ -19,3 +19,6 @@ scripts/datos_ejemplo/*.pdf
 Thumbs.db
 .vscode/
 .idea/
+
+# Dependencias del generador del informe
+node_modules/
