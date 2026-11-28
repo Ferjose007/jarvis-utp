@@ -3,6 +3,7 @@
 
 const $ = (id) => document.getElementById(id);
 const CURSOS_BASE = ["Servicios Cloud", "Base de Datos"];
+const ETIQUETAS = { ia: "IA", cache: "Caché", modo_basico: "Modo básico" };
 
 // ---------- Código de estudiante (guardado en localStorage) ----------
 function leerUsuario() {
@@ -13,7 +14,7 @@ function guardarUsuario(valor) {
 }
 function usuarioActual() {
   const u = $("usuario").value.trim();
-  if (!u) { $("usuario").focus(); throw new Error("Escribe tu código de estudiante"); }
+  if (!u) { $("usuario").focus(); throw new Error("Escribe primero tu código de estudiante"); }
   return u;
 }
 
@@ -33,45 +34,76 @@ function elemento(etiqueta, clase, texto) {
   return e;
 }
 
-const ETIQUETAS = { ia: "🤖 IA", cache: "⚡ Caché", modo_basico: "🛟 Modo básico" };
+function avisar(id, texto, tipo) {
+  $(id).textContent = texto;
+  $(id).className = `ayuda ${tipo || ""}`;
+}
 
-function agregarBurbuja(rol, texto, meta) {
-  const b = elemento("div", `burbuja burbuja--${rol}`, texto);
+// ---------- Chat ----------
+function ocultarBienvenida() {
+  const b = $("bienvenida");
+  if (b) b.remove();
+}
+
+// Crea un mensaje: avatar + burbuja (+ etiqueta de fuente, latencia y réplica si es del asistente).
+function agregarMensaje(rol, texto, meta) {
+  ocultarBienvenida();
+  const fila = elemento("div", `mensaje mensaje--${rol}`);
+  fila.append(elemento("div", "avatar", rol === "usuario" ? "Tú" : "J"));
+  const contenedor = elemento("div");
+  const burbuja = elemento("div", "burbuja", texto);
+  contenedor.append(burbuja);
   if (meta) {
     const m = elemento("div", "meta");
     m.append(elemento("span", `etiqueta etiqueta--${meta.fuente}`, ETIQUETAS[meta.fuente] || meta.fuente));
     if (meta.latencia_ms !== undefined) m.append(elemento("span", "", `${meta.latencia_ms} ms`));
-    if (meta.atendido_por) m.append(elemento("span", "", `atendido por ${meta.atendido_por}`));
-    b.append(m);
+    if (meta.atendido_por) m.append(elemento("span", "", `· atendido por ${meta.atendido_por}`));
+    contenedor.append(m);
   }
-  $("mensajes").append(b);
+  fila.append(contenedor);
+  $("mensajes").append(fila);
   $("mensajes").scrollTop = $("mensajes").scrollHeight;
-  return b;
+  return { fila, burbuja };
 }
 
-// ---------- Chat ----------
-$("form-chat").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+function mostrarEscribiendo() {
+  const { fila, burbuja } = agregarMensaje("asistente", "");
+  const puntos = elemento("span", "escribiendo");
+  puntos.append(elemento("span"), elemento("span"), elemento("span"));
+  burbuja.append(puntos);
+  return fila;
+}
+
+async function enviarPregunta(pregunta) {
   let usuario;
   try { usuario = usuarioActual(); } catch (e) { alert(e.message); return; }
-  const pregunta = $("pregunta").value.trim();
-  if (!pregunta) return;
-  agregarBurbuja("usuario", pregunta);
-  $("pregunta").value = "";
-  const pensando = agregarBurbuja("asistente burbuja--pensando", "Jarvis está pensando…");
+  agregarMensaje("usuario", pregunta);
+  const escribiendo = mostrarEscribiendo();
   try {
     const d = await pedir("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ usuario_id: usuario, mensaje: pregunta, curso: $("curso").value || null }),
     });
-    pensando.remove();
-    agregarBurbuja("asistente", d.respuesta, d);
+    escribiendo.remove();
+    agregarMensaje("asistente", d.respuesta, d);
   } catch (e) {
-    pensando.remove();
-    agregarBurbuja("asistente", "No pude contactar con el servidor: " + e.message);
+    escribiendo.remove();
+    agregarMensaje("asistente mensaje--error", "No pude contactar con el servidor: " + e.message);
   }
+}
+
+$("form-chat").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const pregunta = $("pregunta").value.trim();
+  if (!pregunta) return;
+  $("pregunta").value = "";
+  enviarPregunta(pregunta);
 });
+
+// Botones de preguntas sugeridas de la pantalla de bienvenida.
+document.querySelectorAll(".sugerencia").forEach((b) =>
+  b.addEventListener("click", () => enviarPregunta(b.textContent)));
 
 async function cargarHistorial() {
   const u = $("usuario").value.trim();
@@ -81,7 +113,7 @@ async function cargarHistorial() {
     if (!mensajes.length) return;
     $("mensajes").innerHTML = "";
     mensajes.forEach((m) =>
-      agregarBurbuja(m.rol, m.contenido, m.rol === "asistente" && m.fuente ? { fuente: m.fuente } : null));
+      agregarMensaje(m.rol, m.contenido, m.rol === "asistente" && m.fuente ? { fuente: m.fuente } : null));
   } catch { /* si memoria no está, el chat sigue funcionando */ }
 }
 
@@ -93,10 +125,12 @@ async function cargarDocumentos() {
     lista.innerHTML = "";
     docs.forEach((d) => {
       const li = elemento("li");
-      li.append(elemento("span", "", d.nombre), elemento("small", "", `${d.curso} · ${d.paginas} pág.`));
+      const izq = elemento("span", "lista__titulo", d.nombre);
+      izq.append(elemento("small", "", `${d.paginas} pág. · ${new Date(d.creado_en).toLocaleDateString("es-PE")}`));
+      li.append(izq, elemento("span", "pildora pildora--curso", d.curso));
       lista.append(li);
     });
-    if (!docs.length) lista.append(elemento("li", "", "Aún no hay sílabos."));
+    if (!docs.length) lista.append(elemento("li", "vacio", "Aún no hay sílabos cargados."));
     actualizarCursos(docs.map((d) => d.curso));
   } catch {
     actualizarCursos([]);
@@ -114,39 +148,64 @@ function actualizarCursos(cursosDocs) {
   cursos.forEach((c) => $("lista-cursos").append(new Option(c)));
 }
 
+// Zona para elegir o arrastrar el PDF.
+const zona = $("zona-archivo");
+function mostrarArchivo() {
+  const f = $("doc-archivo").files[0];
+  $("zona-texto").textContent = f ? `📎 ${f.name}` : "Arrastra un PDF aquí o elige un archivo";
+  zona.classList.toggle("lista", !!f);
+}
+$("doc-archivo").addEventListener("change", mostrarArchivo);
+["dragenter", "dragover"].forEach((t) => zona.addEventListener(t, (e) => { e.preventDefault(); zona.classList.add("activa"); }));
+["dragleave", "drop"].forEach((t) => zona.addEventListener(t, () => zona.classList.remove("activa")));
+zona.addEventListener("drop", (e) => {
+  e.preventDefault();
+  if (e.dataTransfer.files.length) { $("doc-archivo").files = e.dataTransfer.files; mostrarArchivo(); }
+});
+
 $("form-doc").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const fd = new FormData();
   fd.append("archivo", $("doc-archivo").files[0]);
   fd.append("curso", $("doc-curso").value.trim());
   const boton = ev.submitter; boton.disabled = true;
-  $("doc-estado").textContent = "Subiendo y procesando…";
+  avisar("doc-estado", "Subiendo y procesando…");
   try {
     const d = await pedir("/api/documentos", { method: "POST", body: fd });
-    $("doc-estado").textContent = `✔ ${d.nombre}: ${d.paginas} páginas, ${d.fragmentos} fragmentos.`;
+    avisar("doc-estado", `✔ ${d.nombre}: ${d.paginas} páginas, ${d.fragmentos} fragmentos.`, "ok");
     ev.target.reset();
+    mostrarArchivo();
     cargarDocumentos();
   } catch (e) {
-    $("doc-estado").textContent = "✖ " + e.message;
+    avisar("doc-estado", "✖ " + e.message, "error");
   } finally { boton.disabled = false; }
 });
 
 // ---------- Recordatorios ----------
+function cuantoFalta(fecha) {
+  const dias = Math.ceil((new Date(fecha) - new Date()) / 86400000);
+  if (dias < 0) return "vencido";
+  if (dias === 0) return "vence hoy";
+  if (dias === 1) return "vence mañana";
+  return `en ${dias} días`;
+}
+
 async function cargarRecordatorios() {
   const u = $("usuario").value.trim();
   const lista = $("recordatorios");
-  if (!u) { lista.innerHTML = ""; return; }
+  if (!u) { lista.innerHTML = ""; lista.append(elemento("li", "vacio", "Escribe tu código para ver tus recordatorios.")); return; }
   try {
     const recs = await pedir(`/api/recordatorios/${encodeURIComponent(u)}`);
     lista.innerHTML = "";
     recs.forEach((r) => {
       const li = elemento("li");
-      const izq = elemento("span", "", r.texto);
-      izq.append(document.createElement("br"), elemento("small", "", new Date(r.fecha_entrega).toLocaleString("es-PE")));
+      const izq = elemento("span", "lista__titulo", r.texto);
+      const fecha = new Date(r.fecha_entrega);
+      izq.append(elemento("small", "", `${fecha.toLocaleDateString("es-PE", { weekday: "short", day: "numeric", month: "short" })} · ${cuantoFalta(fecha)}`));
       li.append(izq, elemento("span", `pildora pildora--${r.estado}`, r.estado));
       lista.append(li);
     });
-    if (!recs.length) lista.append(elemento("li", "", "Sin recordatorios."));
+    if (!recs.length) lista.append(elemento("li", "vacio", "Sin recordatorios."));
   } catch { /* memoria caída: mantenemos la lista anterior */ }
 }
 
@@ -161,11 +220,11 @@ $("form-rec").addEventListener("submit", async (ev) => {
       body: JSON.stringify({ usuario_id: usuario, texto: $("rec-texto").value.trim(), fecha_entrega: $("rec-fecha").value }),
     });
     // 202 Accepted: quedó en la cola; el worker lo guardará en segundos.
-    $("rec-estado").textContent = "✔ En cola. Aparecerá en unos segundos.";
+    avisar("rec-estado", "✔ En cola. Aparecerá en unos segundos.", "ok");
     ev.target.reset();
     setTimeout(cargarRecordatorios, 2000);
   } catch (e) {
-    $("rec-estado").textContent = "✖ " + e.message;
+    avisar("rec-estado", "✖ " + e.message, "error");
   }
 });
 
@@ -174,13 +233,16 @@ async function actualizarEstado() {
   const caja = $("estado");
   try {
     const d = await pedir("/api/estado");
-    const textos = { cerrado: "IA operativa", abierto: "IA caída · circuito ABIERTO", "semi-abierto": "IA en prueba · semi-abierto" };
+    const textos = { cerrado: "IA operativa", abierto: "IA caída · modo básico", "semi-abierto": "IA en prueba" };
     const clases = { cerrado: "ok", abierto: "abierto", "semi-abierto": "semi" };
     caja.className = `estado estado--${clases[d.circuit_breaker] || "desconocido"}`;
-    $("estado-texto").textContent = `${textos[d.circuit_breaker]} · Redis ${d.redis_disponible ? "✔" : "✖"} · ${d.atendido_por}`;
+    $("estado-texto").textContent = `${textos[d.circuit_breaker]}${d.redis_disponible ? "" : " · sin caché"}`;
+    $("estado-replica").textContent = d.atendido_por;
+    caja.title = `Circuit breaker: ${d.circuit_breaker} · Redis: ${d.redis_disponible ? "disponible" : "caído"} · Réplica: ${d.atendido_por}`;
   } catch {
     caja.className = "estado estado--abierto";
     $("estado-texto").textContent = "Sin conexión con el gateway";
+    $("estado-replica").textContent = "";
   }
 }
 

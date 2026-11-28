@@ -7,67 +7,91 @@
   <link rel="stylesheet" href="estilos.css">
 </head>
 <body>
-  <!-- Barra superior con el estado del sistema (se actualiza cada 5 s desde /api/estado) -->
+  <!-- Barra superior: marca + estado del sistema (se actualiza cada 5 s desde /api/estado) -->
   <header class="barra">
     <div class="marca">
-      <span class="logo">J</span>
+      <span class="logo" aria-hidden="true">J</span>
       <div>
         <h1>Jarvis UTP</h1>
-        <p>Asistente académico</p>
+        <p>Asistente académico · Servicios Cloud</p>
       </div>
     </div>
-    <div id="estado" class="estado estado--desconocido" title="Estado del sistema">
-      <span class="punto"></span><span id="estado-texto">Comprobando…</span>
+    <div id="estado" class="estado estado--desconocido" role="status" title="Estado del sistema">
+      <span class="punto"></span>
+      <span id="estado-texto">Comprobando…</span>
+      <span id="estado-replica" class="estado__replica"></span>
     </div>
   </header>
 
   <main class="contenido">
     <!-- Columna principal: el chat -->
-    <section class="chat">
+    <section class="chat" aria-label="Chat con Jarvis">
       <div class="chat__opciones">
-        <label>Tu código de estudiante
+        <label class="campo">
+          <span>Código de estudiante</span>
           <input id="usuario" placeholder="u20231234" autocomplete="off">
         </label>
-        <label>Curso
+        <label class="campo">
+          <span>Curso</span>
           <select id="curso">
             <option value="">Todos los cursos</option>
           </select>
         </label>
+        <div class="leyenda" aria-label="Leyenda de fuentes">
+          <span class="etiqueta etiqueta--ia">IA</span>
+          <span class="etiqueta etiqueta--cache">Caché</span>
+          <span class="etiqueta etiqueta--modo_basico">Modo básico</span>
+        </div>
       </div>
 
       <div id="mensajes" class="chat__mensajes" aria-live="polite">
-        <div class="burbuja burbuja--asistente">
-          ¡Hola! Soy <strong>Jarvis UTP</strong>. Pregúntame sobre tus sílabos: fechas de evaluaciones,
-          unidades, bibliografía…
+        <!-- Pantalla de bienvenida: se oculta al primer mensaje -->
+        <div id="bienvenida" class="bienvenida">
+          <div class="bienvenida__logo">J</div>
+          <h2>¡Hola! Soy Jarvis</h2>
+          <p>Pregúntame sobre tus sílabos: fechas de evaluaciones, unidades, pesos de las notas o bibliografía.</p>
+          <div class="sugerencias">
+            <button type="button" class="sugerencia">¿Cuándo es el examen parcial?</button>
+            <button type="button" class="sugerencia">¿Cuánto vale el proyecto final?</button>
+            <button type="button" class="sugerencia">¿Qué temas tiene la unidad 3?</button>
+            <button type="button" class="sugerencia">¿Qué herramientas se usan?</button>
+          </div>
         </div>
       </div>
 
       <form id="form-chat" class="chat__entrada">
         <input id="pregunta" placeholder="Escribe tu pregunta…" autocomplete="off" required>
-        <button type="submit">Enviar</button>
+        <button type="submit" class="boton-enviar" aria-label="Enviar">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+        </button>
       </form>
     </section>
 
     <!-- Panel lateral: sílabos y recordatorios -->
     <aside class="panel">
       <div class="tarjeta">
-        <h2>📄 Subir sílabo (PDF)</h2>
-        <form id="form-doc">
+        <h2><span class="icono">📄</span> Sílabos</h2>
+        <form id="form-doc" class="formulario">
           <input id="doc-curso" list="lista-cursos" placeholder="Nombre del curso" required>
           <datalist id="lista-cursos"></datalist>
-          <input id="doc-archivo" type="file" accept="application/pdf" required>
-          <button type="submit">Subir</button>
+          <label class="zona-archivo" id="zona-archivo">
+            <input id="doc-archivo" type="file" accept="application/pdf" required>
+            <span id="zona-texto">Arrastra un PDF aquí o <u>elige un archivo</u></span>
+          </label>
+          <button type="submit">Subir sílabo</button>
         </form>
         <p id="doc-estado" class="ayuda"></p>
         <ul id="documentos" class="lista"></ul>
       </div>
 
       <div class="tarjeta">
-        <h2>⏰ Recordatorios</h2>
-        <form id="form-rec">
+        <h2><span class="icono">⏰</span> Recordatorios</h2>
+        <form id="form-rec" class="formulario">
           <input id="rec-texto" placeholder="Ej.: Entregar informe final" required>
-          <input id="rec-fecha" type="date" required>
-          <button type="submit">Crear</button>
+          <div class="fila">
+            <input id="rec-fecha" type="date" required>
+            <button type="submit">Crear</button>
+          </div>
         </form>
         <p id="rec-estado" class="ayuda"></p>
         <ul id="recordatorios" class="lista"></ul>
