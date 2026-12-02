@@ -9,10 +9,15 @@ from . import config
 # Un cliente compartido reutiliza conexiones (más eficiente que abrir una por petición).
 http = httpx.AsyncClient(timeout=10.0)
 
+# Para servicio-ia NO reutilizamos conexiones: así cada llamada vuelve a consultar el DNS, que
+# devuelve las réplicas en distinto orden, y la carga se REPARTE entre todas las réplicas de la IA
+# (incluidas las que agregue el autoescalador). Es un balanceo sencillo del lado del cliente.
+http_ia = httpx.AsyncClient(timeout=10.0, limits=httpx.Limits(max_keepalive_connections=0))
+
 
 async def generar_respuesta(pregunta: str, historial: list, contexto: list) -> dict:
     """Llama a servicio-ia. Lanza excepción ante timeout o error HTTP (lo cuenta el circuit breaker)."""
-    r = await http.post(f"{config.URL_IA}/generar",
+    r = await http_ia.post(f"{config.URL_IA}/generar",
                         json={"pregunta": pregunta, "historial": historial, "contexto": contexto},
                         timeout=config.TIMEOUT_IA_SEGUNDOS)
     r.raise_for_status()
