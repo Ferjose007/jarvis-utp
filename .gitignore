@@ -22,3 +22,12 @@ Thumbs.db
 
 # Dependencias del generador del informe
 node_modules/
+
+# Respaldos de la base de datos (pueden contener datos personales)
+respaldos/
+
+# Copia que genera el generador del informe cuando el original está abierto en Word
+docs/informe/*_nuevo.docx
+
+# Archivos temporales de Word/Office
+~$*

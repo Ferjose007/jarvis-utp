@@ -1,0 +1,14 @@
+# Fuentes de datos que Grafana crea al arrancar (sin configurarlas a mano).
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 5s
+  - name: Loki
+    uid: loki
+    type: loki
+    url: http://loki:3100

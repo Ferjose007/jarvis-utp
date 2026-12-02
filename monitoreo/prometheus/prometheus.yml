@@ -1,0 +1,62 @@
+# =====================================================================
+# Prometheus: base de datos de SERIES TEMPORALES. Cada 5 s "raspa" (scrape) el endpoint
+# /metrics de cada servicio y guarda los valores con su hora. Grafana luego los grafica.
+# =====================================================================
+global:
+  scrape_interval: 5s        # cada cuánto lee las métricas
+  evaluation_interval: 5s    # cada cuánto evalúa las reglas de alerta
+
+rule_files:
+  - /etc/prometheus/alertas.yml
+
+scrape_configs:
+  # --- Nuestros microservicios ---
+  # dns_sd_configs: pregunta al DNS de Docker por el nombre del servicio y obtiene la IP de
+  # CADA réplica. Así, si el autoescalador agrega réplicas, Prometheus las descubre solo.
+  # (En Kubernetes se usa kubernetes_sd_configs, que hace lo mismo con los pods.)
+  - job_name: api-gateway
+    dns_sd_configs:
+      - names: [api-gateway]
+        type: A
+        port: 8000
+        refresh_interval: 5s
+
+  - job_name: servicio-ia
+    dns_sd_configs:
+      - names: [servicio-ia]
+        type: A
+        port: 8001
+        refresh_interval: 5s
+
+  - job_name: servicio-memoria
+    dns_sd_configs:
+      - names: [servicio-memoria]
+        type: A
+        port: 8002
+        refresh_interval: 5s
+
+  - job_name: worker-recordatorios
+    dns_sd_configs:
+      - names: [worker-recordatorios]
+        type: A
+        port: 8003
+        refresh_interval: 5s
+
+  # --- Infraestructura ---
+  # cAdvisor: CPU, memoria, red y disco de CADA contenedor (lo que en GCP da Cloud Monitoring).
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # Exportadores: traducen el estado de PostgreSQL y Redis a métricas Prometheus.
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

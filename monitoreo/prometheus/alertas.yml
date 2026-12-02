@@ -1,0 +1,50 @@
+# =====================================================================
+# Reglas de alerta. Prometheus las evalúa cada 5 s; las activas se ven en
+# http://localhost:9090/alerts y en el tablero de Grafana.
+# "for": la condición debe mantenerse ese tiempo antes de disparar (evita falsas alarmas).
+# =====================================================================
+groups:
+  - name: jarvis
+    rules:
+      - alert: ReplicaCaida
+        expr: up{job=~"api-gateway|servicio-ia|servicio-memoria|worker-recordatorios|postgres|redis"} == 0
+        for: 15s
+        labels: { severidad: critica }
+        annotations:
+          resumen: "Una réplica de {{ $labels.job }} no responde ({{ $labels.instance }})"
+
+      - alert: CircuitBreakerAbierto
+        expr: max(jarvis_circuit_breaker_abierto) == 1
+        for: 0s
+        labels: { severidad: alta }
+        annotations:
+          resumen: "El servicio de IA falla: el gateway responde en modo básico"
+
+      - alert: CPUAltaServicioIA
+        expr: avg(sum by (name) (rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_service="servicio-ia"}[1m]))) > 0.6
+        for: 30s
+        labels: { severidad: media }
+        annotations:
+          resumen: "Las réplicas de servicio-ia superan el 60 % de CPU de media: conviene escalar"
+
+      - alert: LatenciaChatAlta
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="api-gateway",handler="/api/chat"}[1m]))) > 1
+        for: 1m
+        labels: { severidad: media }
+        annotations:
+          resumen: "El 5 % más lento del chat tarda más de 1 s"
+
+      - alert: ColaRecordatoriosAcumulada
+        expr: max(jarvis_cola_longitud) > 10
+        for: 1m
+        labels: { severidad: media }
+        annotations:
+          resumen: "Hay más de 10 recordatorios esperando: el worker no da abasto o memoria está caída"
+
+      - alert: ReplicaPostgresSinSincronizar
+        # Sin la métrica = ninguna réplica conectada al primario · > 16 MB = la réplica va muy atrasada
+        expr: absent(pg_stat_replication_pg_wal_lsn_diff) or max(pg_stat_replication_pg_wal_lsn_diff) > 16e6
+        for: 1m
+        labels: { severidad: alta }
+        annotations:
+          resumen: "La réplica de PostgreSQL no está conectada o va retrasada"

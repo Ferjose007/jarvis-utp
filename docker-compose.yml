@@ -70,6 +70,9 @@ services:
       servicio-memoria:
         condition: service_healthy
     deploy:
+      # ALTA DISPONIBILIDAD: 3 copias idénticas. Si una cae, Nginx envía el tráfico a las otras.
+      # (En Kubernetes: "replicas: 3" del Deployment.)
+      replicas: 3
       resources:
         limits:
           cpus: "0.5"
@@ -94,6 +97,8 @@ services:
                         # En GCP esto equivale a Cloud NAT: los pods en subred privada pueden
                         # SALIR a internet, pero nadie de internet puede ENTRAR hacia ellos.
     deploy:
+      # Arranca con 2 réplicas; el autoescalador (scripts/autoescalador.py) sube hasta 5 según la CPU.
+      replicas: 2
       resources:
         limits:
           cpus: "1.0"   # el que más CPU usa (el modo mock simula carga de cómputo)
@@ -107,7 +112,8 @@ services:
     build: ./servicios/servicio-memoria
     image: jarvis-utp/servicio-memoria:1.0
     environment:
-      DB_HOST: postgres
+      # DRP: si el primario se pierde, scripts/drp/promover_replica.sh pone DB_HOST=postgres-replica
+      DB_HOST: ${DB_HOST:-postgres}
       DB_PORT: "5432"
       POSTGRES_USER: ${POSTGRES_USER:-jarvis}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambia_esto}
@@ -122,6 +128,7 @@ services:
       postgres:
         condition: service_healthy
     deploy:
+      replicas: 2       # dos copias: si una cae, la otra sigue atendiendo
       resources:
         limits:
           cpus: "0.5"
@@ -156,12 +163,16 @@ services:
   postgres:
     <<: *reinicio
     image: postgres:16-alpine
+    # hba_file: nuestras reglas de acceso (permiten la conexión de replicación).
+    # wal_keep_size: guarda 256 MB de cambios recientes por si la réplica se desconecta un rato.
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/pg_hba.conf", "-c", "wal_keep_size=256MB"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-jarvis}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambia_esto}
       POSTGRES_DB: ${POSTGRES_DB:-jarvis}
     volumes:
       - datos_postgres:/var/lib/postgresql/data   # los datos persisten entre reinicios
+      - ./infra/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     networks:
       - red_privada                                # NO accesible desde fuera
     healthcheck:
@@ -200,6 +211,218 @@ services:
           cpus: "0.25"
           memory: 128M
 
+  # ------------------------------------------------------------------
+  # postgres-replica: copia en tiempo real del primario (REDUNDANCIA de datos).
+  # Solo lectura mientras el primario vive; en un desastre se promueve a primario.
+  # ------------------------------------------------------------------
+  postgres-replica:
+    <<: *reinicio
+    image: postgres:16-alpine
+    user: postgres
+    entrypoint: ["sh", "/scripts/iniciar_replica.sh"]
+    environment:
+      PRIMARIO_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-jarvis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambia_esto}
+      POSTGRES_DB: ${POSTGRES_DB:-jarvis}
+      REPLICA_PASSWORD: ${REPLICA_PASSWORD:-cambia_replica}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - datos_postgres_replica:/var/lib/postgresql/data
+      - ./infra/postgres/iniciar_replica.sh:/scripts/iniciar_replica.sh:ro
+    networks:
+      - red_privada
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  # ------------------------------------------------------------------
+  # respaldo: copia de seguridad automática de la BD y de los PDF (DRP).
+  # ------------------------------------------------------------------
+  respaldo:
+    <<: *reinicio
+    image: postgres:16-alpine
+    entrypoint: ["sh", "/scripts/respaldo_periodico.sh"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-jarvis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambia_esto}
+      POSTGRES_DB: ${POSTGRES_DB:-jarvis}
+      RESPALDO_CADA_HORAS: ${RESPALDO_CADA_HORAS:-6}
+      RESPALDO_DIAS: ${RESPALDO_DIAS:-7}
+    volumes:
+      - ./respaldos:/respaldos                       # carpeta del host (fuera de Docker)
+      - archivos:/datos/archivos:ro                  # los PDF, solo lectura
+      - ./infra/postgres/respaldo_periodico.sh:/scripts/respaldo_periodico.sh:ro
+    networks:
+      - red_privada
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+  # ==================================================================
+  # MONITOREO (equivale a Cloud Monitoring + Cloud Logging en GCP)
+  # ==================================================================
+
+  # Prometheus: base de datos de series temporales con las métricas de todo el sistema.
+  prometheus:
+    <<: *reinicio
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d          # guarda 7 días de métricas
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoreo/prometheus:/etc/prometheus:ro
+      - datos_prometheus:/prometheus
+    ports:
+      - "9090:9090"       # http://localhost:9090 (consultas, objetivos y alertas)
+    networks:
+      - red_privada       # para leer /metrics de los servicios internos
+      - red_monitoreo     # para que Grafana lo consulte
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  # Grafana: tableros de visualización en tiempo real.
+  grafana:
+    <<: *reinicio
+    image: grafana/grafana:11.6.15
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-cambia_grafana}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"            # en la demo se ve el tablero sin iniciar sesión
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer           # ...pero solo para mirar, no para editar
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/jarvis.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./monitoreo/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoreo/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - datos_grafana:/var/lib/grafana
+    ports:
+      - "3000:3000"       # http://localhost:3000
+    networks:
+      - red_monitoreo
+    depends_on:
+      - prometheus
+      - loki
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  # Loki: almacén de logs (como Cloud Logging).
+  loki:
+    <<: *reinicio
+    image: grafana/loki:3.6.11
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./monitoreo/loki/loki.yml:/etc/loki/loki.yml:ro
+      - datos_loki:/loki
+    networks:
+      - red_privada
+      - red_monitoreo
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  # Promtail: recoge los logs de los contenedores y los envía a Loki.
+  promtail:
+    <<: *reinicio
+    image: grafana/promtail:3.6.11
+    command: ["-config.file=/etc/promtail/promtail.yml"]
+    volumes:
+      - ./monitoreo/promtail/promtail.yml:/etc/promtail/promtail.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro   # lee los logs a través de la API de Docker
+    networks:
+      - red_privada
+    depends_on:
+      - loki
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+  # cAdvisor: mide CPU, memoria, red y disco de CADA contenedor.
+  cadvisor:
+    <<: *reinicio
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    privileged: true                  # necesita leer las estadísticas del sistema anfitrión
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=5s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.service,com.docker.compose.project
+      - --disable_metrics=percpu,sched,tcp,udp,hugetlb,referenced_memory,cpu_topology,resctrl,advtcp,process
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks:
+      - red_privada
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  # Exportadores: publican el estado de PostgreSQL y Redis como métricas.
+  postgres-exporter:
+    <<: *reinicio
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DB:-jarvis}?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_USER:-jarvis}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD:-cambia_esto}
+    networks:
+      - red_privada
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+
+  redis-exporter:
+    <<: *reinicio
+    image: oliver006/redis_exporter:v1.99.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    networks:
+      - red_privada
+    depends_on:
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+
 # =====================================================================
 # Redes: prefiguran las subredes de la VPC en GCP (MD-03).
 # =====================================================================
@@ -218,11 +441,20 @@ networks:
   red_salida:
     driver: bridge
 
+  # Red de administración: solo herramientas de monitoreo (Grafana, Prometheus, Loki).
+  # Separada de la pública: el usuario del chat no tiene ruta hacia el monitoreo.
+  red_monitoreo:
+    driver: bridge
+
 # =====================================================================
 # Volúmenes nombrados: datos que deben sobrevivir a los contenedores.
 # (En GCP: Cloud SQL, Memorystore y Cloud Storage reemplazan estos volúmenes.)
 # =====================================================================
 volumes:
   datos_postgres:
+  datos_postgres_replica:
   datos_redis:
   archivos:
+  datos_prometheus:
+  datos_grafana:
+  datos_loki:
