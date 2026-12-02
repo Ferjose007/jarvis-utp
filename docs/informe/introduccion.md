@@ -26,10 +26,18 @@ disponible, resiliente y escalable para el asistente académico Jarvis UTP.
 
 ## Alcance y organización del informe
 
-| Fase | Contenido | Estado |
+| Capítulo | Fase de la guía | Contenido |
 |---|---|---|
-| Fase 1 | Análisis del sistema base y de los requerimientos cloud | Completa |
-| Fase 2 | Microservicios, contenedores, Docker Compose, Kubernetes, infraestructura en GCP, monitoreo y escalado | Contenedores completos; el resto en desarrollo |
-| Fase 3 | Patrones de resiliencia, plan de recuperación ante desastres y demostración | En desarrollo |
+| 2 | Fase 1 | Análisis del sistema base, requerimientos cloud, estrategia de virtualización y almacenamiento |
+| 3 | Fase 2 | Microservicios, contenedorización (Dockerfiles) y orquestación con Docker Compose |
+| 4 | Fase 2 | Topología de red y seguridad, monitoreo y métricas, escalabilidad y elasticidad |
+| 5 | Fase 3 | Patrones de diseño, tolerancia a fallos, DRP, diagramas y guion de la demostración |
+| 6 | — | Conclusiones y recomendaciones |
 
-El código fuente, los Dockerfiles y los scripts de prueba se encuentran en el repositorio del proyecto (`jarvis-utp/`).
+De acuerdo con la guía del proyecto, la solución se despliega y demuestra en un **entorno cloud simulado**:
+Docker Compose en un solo anfitrión, con redes que imitan subredes, réplicas balanceadas, monitoreo,
+autoescalado y réplica de base de datos. Para cada componente se indica su equivalente en Google Cloud, y el
+capítulo 5 incluye la arquitectura de referencia en GCP.
+
+El código fuente, los Dockerfiles, la configuración de orquestación y monitoreo y los scripts de prueba y de
+recuperación se encuentran en el repositorio del proyecto (`jarvis-utp/`).

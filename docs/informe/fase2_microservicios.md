@@ -51,34 +51,58 @@ configuración que se llevará a Kubernetes.
 | Red `red_publica` (web y gateway) | Lo único que da la cara al usuario | Subred pública / Service tipo LoadBalancer |
 | Red `red_privada` con `internal: true` | PostgreSQL, Redis y servicios internos no son accesibles desde fuera | Subred privada + reglas de firewall / NetworkPolicy |
 | Red `red_salida` solo para servicio-ia | Permite llamar a la API de Gemini sin abrir la red privada | Cloud NAT |
-| Solo `web` publica un puerto (8080) | Superficie de ataque mínima | Un único Ingress / balanceador |
+| Solo `web` publica el puerto de la aplicación (8080); Grafana (3000) y Prometheus (9090) son de administración | Superficie de ataque mínima | Un único Ingress / balanceador |
+| `deploy.replicas` (3 gateways, 2–5 IA, 2 memorias) | Alta disponibilidad y escalado horizontal | `replicas` del Deployment + HPA |
 | `depends_on` con `condition: service_healthy` | Arranque ordenado: nadie inicia antes que sus dependencias | Readiness probes |
 | `restart: unless-stopped` | Reinicio automático ante caídas | Controlador de Deployments |
 | `deploy.resources.limits` (CPU y memoria) | Ningún servicio acapara la máquina | `resources.limits` / base del HPA |
 | Volúmenes `datos_postgres`, `datos_redis`, `archivos` | Los datos sobreviven a los contenedores | Cloud SQL, Memorystore y Cloud Storage |
 | Variables desde `.env` (sin secretos en el código) | Configuración 12-factor | ConfigMaps y Secrets |
 
-[EVIDENCIA: captura de `docker compose ps` con los 7 contenedores en estado healthy]
+El entorno completo levanta **20 contenedores**:
+- **los servicios de la aplicación:** web, 3 api-gateway, 2 a 5 servicio-ia, 2 servicio-memoria y el worker;
+- **los datos:** PostgreSQL primario, su réplica, Redis y el respaldo automático;
+- **el monitoreo:** Prometheus, Grafana, Loki, Promtail, cAdvisor y dos exportadores (capítulo 4).
 
-[EVIDENCIA: captura de `docker network inspect jarvis-utp_red_privada` mostrando "Internal": true]
+Fragmento del archivo `docker-compose.yml` (servicio api-gateway):
+
+```
+api-gateway:
+  build: ./servicios/api-gateway
+  networks: [red_publica, red_privada]   # único puente entre ambas redes
+  depends_on:
+    redis:            { condition: service_healthy }
+    servicio-ia:      { condition: service_healthy }
+    servicio-memoria: { condition: service_healthy }
+  deploy:
+    replicas: 3                           # alta disponibilidad
+    resources:
+      limits: { cpus: "0.5", memory: 256M }
+  restart: unless-stopped                 # reinicio automático
+```
+
+[EVIDENCIA: captura de `docker compose ps` con todos los contenedores en estado healthy]
 
 ## Verificación: prueba de humo
 
 El script `scripts/prueba_humo.sh` verifica de forma automática el funcionamiento y la resiliencia del
-sistema levantado con Docker Compose. En la ejecución del 26/11/2026 los siete contenedores quedaron en
-estado *healthy* en 34 segundos y se obtuvieron **35 pruebas superadas de 35**.
+sistema levantado con Docker Compose. En la ejecución del 02/12/2026 se obtuvieron **40 pruebas superadas
+de 40**. La salida completa está en `docs/evidencias/prueba_humo_salida.txt`.
 
 | # | Prueba | Resultado esperado | Resultado |
 |---|---|---|---|
-| 1 | `/health`, `/ready` y `/metrics` de cada servicio | HTTP 200 en todos | Correcto (14 de 14) |
-| 2 | Subida de los sílabos de Servicios Cloud y Base de Datos | Documento procesado en fragmentos | Correcto |
+| 1 | `/health`, `/ready` y `/metrics` en **cada réplica** | HTTP 200 en todas | Correcto |
+| 2 | Subida de los sílabos de ejemplo (sin duplicarlos) | Documento procesado en fragmentos | Correcto |
 | 3 | Pregunta nueva y luego la misma pregunta | Fuente `ia` y después `cache` | Correcto |
 | 4 | Crear un recordatorio | `202 Accepted` y aparece en la lista a los 3 s | Correcto |
-| 5 | Falla simulada de la IA y 4 preguntas | Las 4 en `modo_basico`, sin error 500, y circuito abierto | Correcto |
+| 5 | Falla simulada en todas las réplicas de la IA y 15 preguntas | Todas en `modo_basico`, sin error 500; circuito abierto y alerta en Prometheus | Correcto |
 | 6 | Detener servicio-memoria y crear un recordatorio | `202 Accepted`; al volver memoria, el recordatorio no se pierde | Correcto |
-| 7 | Acceso desde el host a los puertos 5432, 6379, 8001, 8002 y 8003 | Inaccesibles; `red_privada` interna | Correcto |
+| 7 | Detener una réplica del gateway | 9/9 peticiones atendidas por las demás | Correcto |
+| 8 | Monitoreo | Objetivos de Prometheus activos, Grafana operativo, Loki con logs | Correcto |
+| 9 | Replicación y respaldos | Réplica en *streaming*, dato copiado, respaldos presentes | Correcto |
+| 10 | Acceso desde el host a los puertos 5432, 6379, 8001, 8002 y 8003 | Inaccesibles; `red_privada` interna | Correcto |
 
-[EVIDENCIA: captura de la salida completa de `prueba_humo.sh` con el resumen de 35 pruebas superadas y 0 fallidas]
+[EVIDENCIA: captura de la salida completa de `prueba_humo.sh` con el resumen de 40 pruebas superadas y 0 fallidas]
 
 [EVIDENCIA: capturas del chat mostrando las etiquetas IA, Caché y Modo básico]
 

@@ -3,93 +3,101 @@
 **Jarvis UTP** es un asistente para estudiantes de la UTP. Responde dudas sobre los cursos a partir de
 los **sílabos en PDF** (búsqueda de texto completo + IA con Gemini o un modo simulado), guarda el
 **historial** de cada estudiante y gestiona **recordatorios de entregas** procesados en segundo plano.
-Es el proyecto final del curso **Servicios Cloud**: se contenedoriza aquí y se despliega en Google Cloud en los siguientes MD.
+Es el proyecto final del curso **Servicios Cloud**: una arquitectura de microservicios **altamente disponible,
+resiliente y escalable**, demostrada en un entorno cloud simulado con Docker Compose.
 
 ## Arquitectura
 
-```
-                 ┌──────────────────────── red_publica ───────────────────────┐
-[Navegador] ──→  │  web (Nginx :8080) ── /api/* ──→ api-gateway (:8000)        │
-                 └──────────────────────────────────────┬─────────────────────┘
-                 ┌──────────────────── red_privada (internal) ────────────────┐
-                 │   api-gateway ──→ redis (caché + cola "cola:recordatorios") │
-                 │        │      ──→ servicio-ia (:8001) ──┐ red_salida ──→ API Gemini
-                 │        └────── ──→ servicio-memoria (:8002) ──→ postgres     │
-                 │                                   └──→ volumen "archivos"   │
-                 │   worker-recordatorios (métricas :8003) ←─ redis ─→ memoria │
-                 └────────────────────────────────────────────────────────────┘
-```
+![Arquitectura lógica](docs/diagramas/1_arquitectura_logica.png)
 
-Patrones aplicados: **API Gateway**, **Cache-Aside**, **Circuit Breaker** con *fallback* "modo básico",
-**Queue-Based Load Leveling**, *health checks* (liveness/readiness), configuración 12-factor y servicios sin estado.
+Patrones aplicados:
+- **API Gateway**, **Cache-Aside** y **Circuit Breaker** con *fallback* "modo básico";
+- **Queue-Based Load Leveling**, con reintentos y backoff exponencial;
+- **réplicas con balanceo de carga** y **autoescalado por CPU**;
+- **réplica de PostgreSQL** con respaldos automáticos (DRP);
+- *health checks*, métricas Prometheus, logs centralizados y configuración 12-factor.
+
+Más diagramas en [docs/diagramas/](docs/diagramas): arquitectura física local y diseño de referencia en GCP.
 
 ## Requisitos
 
-- Docker Desktop (con Docker Compose v2)
-- Git
-- *(Opcional)* Python 3.12 para el monolito y el generador de PDF; Git Bash en Windows para la prueba de humo.
+- Docker Desktop (con Docker Compose v2) y unos **4 GB de RAM** libres para los 20 contenedores.
+- Git.
+- Python 3 para los scripts de carga y de autoescalado (solo usan la librería estándar).
+- En Windows, Git Bash para los scripts `.sh`.
 
 ## Cómo levantarlo
 
 ```bash
-cp .env.example .env          # en PowerShell: Copy-Item .env.example .env
+cp .env.example .env          # en PowerShell: Copy-Item .env.example .env  (cambia las contraseñas)
 docker compose up -d --build
-docker compose ps             # esperar a que los 7 contenedores estén "healthy" (~30-60 s)
+docker compose ps             # esperar a que todo esté "healthy" (~1 minuto)
 ```
 
-Abrir **http://localhost:8080**. Si el puerto 8080 de tu PC está ocupado, pon `WEB_PUERTO=8081` en `.env`.
+| Qué | Dirección |
+|---|---|
+| Chat de Jarvis | http://localhost:8080 (o el puerto `WEB_PUERTO` de `.env`) |
+| Grafana · tablero en tiempo real | http://localhost:3000 (lectura sin usuario; admin / `GRAFANA_ADMIN_PASSWORD`) |
+| Prometheus · métricas y alertas | http://localhost:9090 |
 
 Funciona **sin ninguna clave**: por defecto `IA_MODO=mock`.
 
+## Scripts
+
+| Script | Para qué sirve |
+|---|---|
+| `bash scripts/prueba_humo.sh` | Verifica todo el sistema (40 pruebas): salud, chat, caché, cola, circuit breaker, alta disponibilidad, monitoreo, replicación y aislamiento de red |
+| `python scripts/prueba_carga.py --usuarios 25 --segundos 90` | Simula estudiantes simultáneos y mide peticiones/s y latencias |
+| `python scripts/autoescalador.py` | Autoescalado horizontal de servicio-ia según la CPU (imita al HPA de Kubernetes) |
+| `bash scripts/falla_ia.sh on\|off` | Simula la caída de la IA en todas sus réplicas (demo del circuit breaker) |
+| `bash scripts/drp/respaldar_ahora.sh` | Respaldo manual de la base de datos y los PDF en `./respaldos` |
+| `bash scripts/drp/restaurar.sh <archivo.dump>` | Restaura la base de datos desde un respaldo |
+| `bash scripts/drp/promover_replica.sh [--simular-caida]` | Conmutación: la réplica de PostgreSQL pasa a primario y mide el RTO |
+| `bash scripts/drp/volver_al_primario.sh` | Vuelve al primario original y recrea la réplica |
+
 ## Cómo activar Gemini
 
-1. Entra a [Google AI Studio](https://aistudio.google.com/) y crea una API key.
-2. En `.env`: `IA_MODO=gemini` y `GEMINI_API_KEY=<tu clave>`.
-3. Comprueba el nombre vigente del modelo en AI Studio y ajústalo en `GEMINI_MODELO` (por defecto `gemini-2.5-flash`).
-4. `docker compose up -d servicio-ia` para recrear el contenedor con la nueva configuración.
+1. Crea una API key en [Google AI Studio](https://aistudio.google.com/).
+2. En `.env`: `IA_MODO=gemini` y `GEMINI_API_KEY=<tu clave>` (comprueba en AI Studio el nombre vigente del modelo en `GEMINI_MODELO`).
+3. `docker compose up -d servicio-ia`.
 
 Si eliges `gemini` sin clave, el servicio lo avisa en el log y sigue en modo `mock`.
 
-## Prueba de humo
-
-```bash
-python scripts/datos_ejemplo/generar_silabo.py   # opcional: el script lo hace si faltan los PDF
-bash scripts/prueba_humo.sh                     # en Windows, desde Git Bash
-```
-
-Comprueba salud, subida de sílabos, IA → caché, cola de recordatorios, circuit breaker, que los
-recordatorios no se pierden con `servicio-memoria` caído y el aislamiento de red. Imprime ✅/❌ y un resumen.
-
 ## Servicios
 
-| Servicio | Puerto | Red(es) | Responsabilidad |
-|---|---|---|---|
-| `web` | 8080 (publicado) | pública | Nginx: interfaz del chat + proxy `/api/` → gateway |
-| `api-gateway` | 8000 | pública + privada | Entrada única, caché, circuit breaker, encola recordatorios |
-| `servicio-ia` | 8001 | privada + salida | Genera respuestas (Gemini o mock); `/admin/falla` para la demo |
-| `servicio-memoria` | 8002 | privada | Historial, sílabos (PDF + fragmentos), búsqueda full-text, recordatorios |
-| `worker-recordatorios` | 8003 (métricas) | privada | Consume la cola de Redis, notifica entregas próximas |
-| `postgres` | 5432 | privada | Base de datos relacional (Cloud SQL en GCP) |
-| `redis` | 6379 | privada | Caché y cola, con persistencia AOF (Memorystore en GCP) |
-
-Todos los servicios HTTP exponen `GET /health`, `GET /ready` y `GET /metrics` (Prometheus) y escriben logs JSON por stdout.
+| Servicio | Réplicas | Puerto | Red(es) | Responsabilidad |
+|---|---|---|---|---|
+| `web` | 1 | 8080 (publicado) | pública | Nginx: interfaz + balanceo hacia el gateway |
+| `api-gateway` | 3 | 8000 | pública + privada | Entrada única, caché, circuit breaker, encola recordatorios |
+| `servicio-ia` | 2–5 (autoescalado) | 8001 | privada + salida | Genera respuestas (Gemini o mock) |
+| `servicio-memoria` | 2 | 8002 | privada | Historial, sílabos, búsqueda full-text, recordatorios |
+| `worker-recordatorios` | 1 | 8003 (métricas) | privada | Consume la cola y notifica entregas |
+| `postgres` / `postgres-replica` | 1 + 1 | 5432 | privada | Base de datos primaria y réplica en streaming |
+| `redis` | 1 | 6379 | privada | Caché y cola (con persistencia AOF) |
+| `respaldo` | 1 | — | privada | `pg_dump` + PDF cada 6 h en `./respaldos` |
+| `prometheus` / `grafana` / `loki` | 1 c/u | 9090 / 3000 / 3100 | privada + monitoreo | Métricas, tableros y logs |
+| `promtail`, `cadvisor`, exporters | 1 c/u | — | privada | Recolección de logs y métricas |
 
 ## Estructura
 
 ```
-00-monolito/   Versión v0 "antes de la nube" (Fase 1)
-servicios/     web, api-gateway, servicio-ia, servicio-memoria, worker-recordatorios
-k8s/ infra/ monitoreo/   Se completan en MD-02, MD-03 y MD-04
-scripts/       prueba_humo.sh y datos_ejemplo/generar_silabo.py
-docs/informe/  Borradores del informe; docs/evidencias/ capturas
+00-monolito/      Versión v0 "antes de la nube" (Fase 1)
+servicios/        web, api-gateway, servicio-ia, servicio-memoria, worker-recordatorios
+infra/postgres/   Reglas de acceso, arranque de la réplica y respaldos
+monitoreo/        Prometheus (métricas y alertas), Grafana (tablero), Loki y Promtail (logs)
+scripts/          Prueba de humo, carga, autoescalador, falla de la IA y scripts de DRP
+docs/informe/     Informe (Markdown → Word con generador/) y chuleta de sustentación
+docs/diagramas/   Diagramas lógico, físico y de referencia en GCP (SVG + PNG)
+docs/evidencias/  Lista de capturas y salidas de las pruebas
+k8s/              Reservado para una futura migración a Kubernetes
 ```
 
-## Hoja de ruta
+## Correspondencia con la rúbrica
 
-| MD | Contenido |
+| Criterio | Dónde está |
 |---|---|
-| **MD-01** ✅ | Monolito inicial, 4 microservicios, Dockerfiles y Docker Compose |
-| MD-02 | Manifiestos de Kubernetes y pruebas en Minikube |
-| MD-03 | Infraestructura en GCP: VPC, subredes, firewall, GKE, Cloud SQL, Cloud Storage, Artifact Registry |
-| MD-04 | Monitoreo (Prometheus + Grafana), HPA y pruebas de carga |
-| MD-05 | Patrones de resiliencia, DRP, diagramas y guion de la demo |
+| 1 · Análisis y arquitectura base | `00-monolito/`, `docs/informe/fase1_analisis.md` |
+| 2 · Contenedorización y orquestación | `servicios/*/Dockerfile`, `docker-compose.yml` |
+| 3 · Infraestructura, monitoreo y escalabilidad | Redes en `docker-compose.yml`, `monitoreo/`, `scripts/autoescalador.py`, `scripts/prueba_carga.py` |
+| 4 · Resiliencia y patrones | `circuit_breaker.py`, cola + worker, réplicas, `infra/postgres/`, `scripts/drp/` |
+| 5 · Sustentación y demo | Guion en `docs/informe/fase3_resiliencia.md` y `docs/informe/chuleta_sustentacion.md` |

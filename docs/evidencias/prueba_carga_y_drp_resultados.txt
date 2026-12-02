@@ -1,0 +1,40 @@
+Resultados registrados el 02/12/2026 en el entorno local (Docker Desktop, 6 vCPU, 8 GB RAM)
+==========================================================================================
+
+1) PRUEBA DE CARGA + AUTOESCALADO
+   Comando: python scripts/prueba_carga.py --usuarios 25 --segundos 120
+            (en paralelo: python scripts/autoescalador.py --intervalo 10 --estabilizacion 45)
+
+   Peticiones totales : 6004  (46,1 por segundo)
+   Latencia mediana   : 473 ms
+   Latencia p95       : 820 ms
+   Fuentes            : ia = 5959 · cache = 45
+   Por réplica gateway: 2018 / 1989 / 1997   (balanceo casi perfecto entre las 3 réplicas)
+   Errores            : ninguno
+
+   Decisiones del autoescalador (ver autoescalador_salida.txt):
+     00:42:31  2 réplicas · CPU 58 %  -> escala a 3
+     00:42:50  3 réplicas · CPU 55 %  -> escala a 4
+     00:43:08  4 réplicas · CPU 60 %  -> escala a 5
+     00:43:27  5 réplicas · CPU 44 %  (por debajo del objetivo de 50 %)
+     00:44:20  fin de la carga: espera 45 s de estabilización
+     00:45:12  5 réplicas · CPU 2 %   -> reduce a 2
+
+   Prueba previa con 20 usuarios y 2 réplicas fijas (sin autoescalador): 5200 respuestas en 120 s
+   (43 por segundo), mediana ~440 ms, sin errores.
+
+2) RECUPERACIÓN ANTE DESASTRES (pérdida del PostgreSQL primario)
+   Comando: bash scripts/drp/promover_replica.sh --simular-caida
+
+   💥 Simulando la pérdida del primario (docker compose stop postgres)...
+   1/3 Promoviendo la réplica a primario...      la réplica ya acepta escrituras
+   2/3 Apuntando servicio-memoria a postgres-replica...
+   3/3 Esperando a que servicio-memoria esté listo...
+   ✅ Conmutación completa. RTO medido: 20 s
+
+   Durante la conmutación: POST /api/recordatorios -> 202 y el recordatorio quedó guardado
+   en el nuevo primario; los 5 documentos seguían visibles (sin pérdida de datos, RPO = 0).
+
+   Retorno: bash scripts/drp/volver_al_primario.sh --si
+   ✅ Sistema de vuelta en el primario original; réplica: streaming
+   El recordatorio escrito durante el desastre seguía presente tras el retorno.

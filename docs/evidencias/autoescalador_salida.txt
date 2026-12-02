@@ -1,0 +1,19 @@
+[00:42:10] Autoescalador de servicio-ia: objetivo 50% CPU, entre 2 y 5 réplicas
+[00:42:10] réplicas=2 · CPU media=5% · recomendadas=2
+[00:42:21] réplicas=2 · CPU media=23% · recomendadas=2
+[00:42:31] réplicas=2 · CPU media=58% · recomendadas=3 → ⬆ ESCALANDO a 3
+[00:42:50] réplicas=3 · CPU media=55% · recomendadas=4 → ⬆ ESCALANDO a 4
+[00:43:08] réplicas=4 · CPU media=60% · recomendadas=5 → ⬆ ESCALANDO a 5
+[00:43:27] réplicas=5 · CPU media=44% · recomendadas=5
+[00:43:38] réplicas=5 · CPU media=46% · recomendadas=5
+[00:43:48] réplicas=5 · CPU media=45% · recomendadas=5
+[00:43:59] réplicas=5 · CPU media=40% · recomendadas=5
+[00:44:09] réplicas=5 · CPU media=42% · recomendadas=5
+[00:44:20] réplicas=5 · CPU media=38% · recomendadas=4 → esperando 45 s de estabilización antes de reducir
+[00:44:30] réplicas=5 · CPU media=15% · recomendadas=2 → esperando 35 s de estabilización antes de reducir
+[00:44:41] réplicas=5 · CPU media=2% · recomendadas=2 → esperando 24 s de estabilización antes de reducir
+[00:44:51] réplicas=5 · CPU media=2% · recomendadas=2 → esperando 14 s de estabilización antes de reducir
+[00:45:02] réplicas=5 · CPU media=2% · recomendadas=2 → esperando 3 s de estabilización antes de reducir
+[00:45:12] réplicas=5 · CPU media=2% · recomendadas=2 → ⬇ REDUCIENDO a 2
+
+[killed]

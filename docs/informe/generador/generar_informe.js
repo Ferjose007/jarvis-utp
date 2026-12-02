@@ -15,7 +15,7 @@ const fs = require("fs");
 const path = require("path");
 const {
   AlignmentType, BorderStyle, Document, Footer, Header, HeadingLevel, LevelFormat, Packer,
-  PageBreak, PageNumber, Paragraph, ShadingType, Table, TableCell, TableOfContents, TableRow,
+  ImageRun, PageBreak, PageNumber, Paragraph, ShadingType, Table, TableCell, TableOfContents, TableRow,
   TextRun, WidthType,
 } = require("docx");
 
@@ -28,7 +28,7 @@ const CARATULA = {
   universidad: "Universidad Tecnológica del Perú",
   facultad: "Facultad de Ingeniería",
   curso: "Servicios Cloud",
-  titulo: "Jarvis UTP: diseño, contenedorización y despliegue en Google Cloud de una arquitectura altamente disponible, resiliente y escalable",
+  titulo: "Jarvis UTP: diseño, contenedorización y despliegue de una arquitectura cloud altamente disponible, resiliente y escalable",
   tipo: "Informe del proyecto final",
   integrantes: [
     "[Apellidos, Nombres – Código]",
@@ -47,7 +47,9 @@ const CAPITULOS = [
   { archivo: "introduccion.md" },
   { archivo: "fase1_analisis.md" },
   { archivo: "fase2_microservicios.md", titulo: "Fase 2: Microservicios y contenedores" },
-  { archivo: "pendientes.md" },
+  { archivo: "fase2_infraestructura.md" },
+  { archivo: "fase3_resiliencia.md" },
+  { archivo: "conclusiones.md" },
   { archivo: "referencias.md", numerar: false, lista: "referencias" },
   { archivo: "../evidencias/LISTA_CAPTURAS.md", numerar: false, titulo: "Anexo A. Lista de capturas de evidencia" },
 ];
@@ -109,6 +111,25 @@ function tabla(filas) {
   });
 }
 
+// ---------------- Imágenes ----------------
+// Lee ancho y alto de un PNG (cabecera IHDR) para escalarlo al ancho del texto sin deformarlo.
+function imagen(ruta, pie) {
+  const datos = fs.readFileSync(ruta);
+  const ancho = datos.readUInt32BE(16), alto = datos.readUInt32BE(20);
+  const anchoPx = Math.round((ANCHO_TEXTO / 1440) * 96); // ancho del texto en píxeles (96 ppp)
+  const altoPx = Math.round(anchoPx * (alto / ancho));
+  return [
+    new Paragraph({
+      alignment: AlignmentType.CENTER, keepNext: true, spacing: { before: 120, after: 60 },
+      children: [new ImageRun({ type: "png", data: datos, transformation: { width: anchoPx, height: altoPx } })],
+    }),
+    new Paragraph({
+      alignment: AlignmentType.CENTER, spacing: { after: 200 },
+      children: [new TextRun({ text: pie, italics: true, size: 19, color: "595959" })],
+    }),
+  ];
+}
+
 // ---------------- Conversión Markdown -> elementos de Word ----------------
 let numCap = 0, numSec = 0, numSub = 0, listaNum = 0;
 
@@ -152,6 +173,26 @@ function convertir(archivo, { desplazar = 0, numerar = true, tituloForzado, list
       continue;
     }
     if (/^\*Borrador.*\*$/.test(l.trim())) continue; // nota interna del borrador
+    // Imagen: ![Figura N. Pie de figura](ruta/relativa.png) -> imagen centrada + pie de figura
+    const img = l.trim().match(/^!\[(.*)\]\((.+\.png)\)$/);
+    if (img) {
+      cerrarParrafo();
+      salida.push(...imagen(path.join(DIR, path.dirname(archivo), img[2]), img[1]));
+      continue;
+    }
+    // Bloque de código ``` ... ``` -> texto monoespaciado sobre fondo gris
+    if (l.trim().startsWith("```")) {
+      cerrarParrafo();
+      const codigo = [];
+      while (++i < lineas.length && !lineas[i].trim().startsWith("```")) codigo.push(lineas[i]);
+      salida.push(...codigo.map((c, k) => new Paragraph({
+        shading: { type: ShadingType.CLEAR, fill: "F2F4F7", color: "auto" },
+        spacing: { before: k === 0 ? 60 : 0, after: k === codigo.length - 1 ? 160 : 0, line: 240 },
+        indent: { left: 113, right: 113 },
+        children: [new TextRun({ text: c.replace(/ /g, " ") || " ", font: "Consolas", size: 17 })],
+      })));
+      continue;
+    }
     if (l.startsWith("|")) {
       cerrarParrafo();
       const filas = [];
@@ -295,6 +336,14 @@ const doc = new Document({
 });
 
 Packer.toBuffer(doc).then((buffer) => {
-  fs.writeFileSync(SALIDA, buffer);
-  console.log("Generado:", SALIDA);
+  try {
+    fs.writeFileSync(SALIDA, buffer);
+    console.log("Generado:", SALIDA);
+  } catch (e) {
+    if (e.code !== "EBUSY" && e.code !== "EPERM") throw e;
+    // El informe está abierto en Word: no lo tocamos y escribimos una copia aparte.
+    const alternativa = SALIDA.replace(/\.docx$/, "_nuevo.docx");
+    fs.writeFileSync(alternativa, buffer);
+    console.log("El informe está abierto en Word; se generó una copia:", alternativa);
+  }
 });

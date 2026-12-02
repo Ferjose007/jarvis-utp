@@ -1,0 +1,66 @@
+
+── 1. Health checks (/health, /ready, /metrics) ──
+✅ web /nginx-health
+✅ api-gateway: /health, /ready y /metrics OK en sus 3 réplicas
+✅ servicio-ia: /health, /ready y /metrics OK en sus 2 réplicas
+✅ servicio-memoria: /health, /ready y /metrics OK en sus 2 réplicas
+✅ worker-recordatorios /metrics
+✅ worker-recordatorios latido /tmp/vivo
+✅ postgres healthy
+✅ postgres-replica healthy
+✅ redis healthy
+
+── 2. Subida de sílabos ──
+✅ silabo_servicios_cloud.pdf ya estaba cargado (no se duplica)
+✅ silabo_base_de_datos.pdf ya estaba cargado (no se duplica)
+
+── 3. Chat: IA y luego Caché ──
+✅ primera pregunta -> fuente=ia
+   respuesta: Según el sílabo de Servicios Cloud: Sílabo del curso Servicios Cloud Universidad Tecnológica del Perú - F…
+✅ pregunta repetida -> fuente=cache
+✅ cabecera presente (x-atendido-por: d25499930791)
+
+── 4. Recordatorio por la cola ──
+✅ POST /api/recordatorios -> 202 Accepted
+✅ el recordatorio aparece en la lista tras 3 s
+
+── 5. Circuit breaker (falla simulada de la IA) ──
+✅ falla simulada ACTIVADA en todas las réplicas de la IA
+   fuentes:     15 modo_basico 
+✅ las 15 preguntas respondidas en modo_basico (sin error 500)
+✅ /api/estado -> circuito abierto en las réplicas consultadas (6/6)
+✅ Prometheus disparó la alerta CircuitBreakerAbierto
+✅ falla simulada DESACTIVADA
+
+── 6. Resiliencia de la cola (servicio-memoria caído) ──
+✅ servicio-memoria detenido
+✅ con memoria caída, POST /api/recordatorios -> 202
+✅ servicio-memoria levantado de nuevo
+✅ el recordatorio NO se perdió (guardado tras volver memoria)
+
+── 7. Alta disponibilidad: cae una réplica del gateway ──
+✅ réplica del gateway detenida (eb8d4e0d62e8)
+✅ 9/9 peticiones atendidas por las réplicas restantes
+✅ réplica del gateway arrancada de nuevo
+
+── 8. Monitoreo ──
+✅ Prometheus mide 12 objetivos (caídos: 0; puede ser la réplica recién reiniciada)
+✅ Grafana operativo (http://localhost:3000)
+✅ Loki recibe los logs de los contenedores
+
+── 9. Replicación y respaldos (DRP) ──
+✅ réplica de PostgreSQL en modo streaming
+✅ el recordatorio de esta prueba ya está copiado en la réplica
+✅ hay respaldos en ./respaldos (3 archivos .dump)
+
+── 10. Aislamiento de red ──
+✅ puerto 5432 NO accesible desde el host
+✅ puerto 6379 NO accesible desde el host
+✅ puerto 8001 NO accesible desde el host
+✅ puerto 8002 NO accesible desde el host
+✅ puerto 8003 NO accesible desde el host
+✅ jarvis-utp_red_privada es internal=true
+
+══════════════════════════════════════
+ Resumen: 40 ✅   0 ❌
+══════════════════════════════════════

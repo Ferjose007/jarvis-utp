@@ -1,4 +1,4 @@
-# Chuleta de sustentación · MD-01 (contenedores y Docker Compose)
+# Chuleta de sustentación · Jarvis UTP
 
 Respuestas cortas para las preguntas más probables del docente.
 
@@ -28,7 +28,7 @@ Así el usuario nunca ve un error 500 y no se sobrecarga un servicio que ya est�
 
 **6. ¿Por qué la red privada es `internal: true`?**
 Docker no le da conexión con el exterior: PostgreSQL, Redis, servicio-ia y servicio-memoria no son
-accesibles desde el host ni desde internet. Solo `web` publica un puerto, y el gateway es el único puente
+accesibles desde el host ni desde internet. Solo `web` publica el puerto de la aplicación (además de Grafana y Prometheus para administración), y el gateway es el único puente
 entre la red pública y la privada. Es el equivalente a una subred privada de la VPC con reglas de firewall.
 
 **7. ¿Y por qué servicio-ia tiene otra red más?**
@@ -64,3 +64,60 @@ límites de CPU y memoria impiden que un servicio acapare la máquina; en Kubern
 **Extra · ¿Por qué el modo mock consume CPU a propósito?**
 Para simular el costo de generar una respuesta (150 ms de CPU calculando hashes). Así, en MD-04 el HPA
 tiene una métrica real de CPU con la que escalar, sin depender de internet ni pagar por la API.
+
+---
+
+# Segunda parte · Infraestructura, monitoreo, escalado y DRP
+
+**11. ¿Cómo monitorean el sistema?**
+Prometheus guarda métricas como **series temporales**: cada 5 s lee el `/metrics` de cada réplica. Las
+descubre solo, por DNS, aunque el autoescalador agregue réplicas. cAdvisor aporta la CPU, la memoria y el
+disco de cada contenedor; los exporters, el estado de PostgreSQL y de Redis; y Loki guarda los logs JSON.
+Grafana lo muestra todo en un tablero que se refresca cada 5 s. En GCP sería Cloud Monitoring con Cloud Logging.
+
+**12. ¿Qué alertas tienen?**
+Réplica caída, circuit breaker abierto, CPU alta en la IA, latencia alta del chat, cola acumulada y réplica
+de la base de datos desconectada o atrasada. Cada regla tiene un `for:`, el tiempo que la condición debe
+mantenerse antes de avisar, para evitar falsas alarmas.
+
+**13. ¿Cómo funciona el autoescalado?**
+`autoescalador.py` imita al HPA de Kubernetes. Cada 15 s pide a Prometheus la CPU media de la IA y calcula
+`réplicas = ⌈ réplicas_actuales × CPU_actual / 50 % ⌉`, entre 2 y 5. Sube de inmediato, pero solo baja si la
+recomendación se mantiene durante 60 s; esa espera se llama estabilización y evita el *flapping*. En la
+prueba, con 25 usuarios pasó de 2 a 5 réplicas y volvió a 2.
+
+**14. ¿Escalado horizontal o vertical?**
+- **Horizontal** (más copias): gateway, IA y memoria, porque no guardan estado.
+- **Vertical** (más recursos por copia): se hace subiendo `deploy.resources.limits`; en Kubernetes, `resources` o el VPA.
+
+Preferimos el horizontal porque también da alta disponibilidad.
+
+**15. ¿Cómo se reparte la carga entre réplicas?**
+Nginx resuelve `api-gateway` cada 5 s en el DNS de Docker y reparte las peticiones en round-robin; si una
+réplica falla, reintenta en otra. El gateway, a su vez, abre una conexión nueva hacia la IA en cada llamada,
+y el DNS devuelve las réplicas en distinto orden. En la prueba de carga, el reparto entre los 3 gateways fue
+2 018 / 1 989 / 1 997 peticiones.
+
+**16. ¿Qué pasa si se cae la base de datos?**
+Hay una réplica que recibe cada cambio en tiempo real (*streaming replication*).
+`scripts/drp/promover_replica.sh` la convierte en primario y apunta servicio-memoria hacia ella. Lo medimos:
+**RTO de 20 s y RPO de 0**, sin perder datos. Luego `volver_al_primario.sh` deja todo como estaba. En GCP,
+Cloud SQL con alta disponibilidad hace esta conmutación automáticamente.
+
+**17. ¿Qué es RTO y RPO?**
+- **RTO:** cuánto tiempo tarda el sistema en volver a funcionar (objetivo 5 min; medido, 20 s).
+- **RPO:** cuántos datos se pueden perder. Es 0 con la réplica; en el peor caso son 6 h, el intervalo entre respaldos.
+
+**18. ¿Cómo son los respaldos?**
+El contenedor `respaldo` hace `pg_dump` de la base y un `.tar.gz` de los PDF cada 6 horas, en `./respaldos`
+(fuera de Docker), y conserva 7 días. `restaurar.sh` recupera un respaldo ante borrados o corrupción.
+
+**19. ¿Qué puntos únicos de fallo quedan?**
+En el entorno simulado: la máquina anfitriona, el contenedor web (el único balanceador) y Redis (una
+instancia). En GCP se resuelven con GKE regional en 3 zonas, el balanceador de Google y Memorystore Standard.
+
+**20. ¿Por qué no lo desplegaron en GCP?**
+La guía permite demostrarlo "en el entorno cloud o simulado". Elegimos el simulado para que la demo no
+dependa de créditos, de internet ni de costos. Igual diseñamos la arquitectura equivalente en GCP (Figura 3)
+y cada componente local tiene su par en la nube, así que la migración sería directa: las mismas imágenes,
+solo cambian las variables de entorno.
